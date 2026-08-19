@@ -1,0 +1,25 @@
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, Field
+
+
+class HealthResponse(BaseModel):
+    status: str = "ok"
+
+
+class ChatResponse(BaseModel):
+    answer: str
+    tools_used: List[Dict[str, Any]] = Field(default_factory=list)
+    sources: List[str] = Field(default_factory=list)
+    thread_id: str
+
+
+class RAGIngestResponse(BaseModel):
+    status: str
+    stored_count: int
+    collection_name: str
+
+
+class RAGQueryResponse(BaseModel):
+    query: str
+    results: List[Dict[str, Any]] = Field(default_factory=list)
