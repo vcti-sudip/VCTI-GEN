@@ -7,6 +7,7 @@ from langchain_groq import ChatGroq
 from langchain_openrouter import ChatOpenRouter
 
 from app.core.config import settings
+from app.core.logging import logger
 
 
 def get_groq_llm(model_name: str | None = None, api_key: str | None = None) -> ChatGroq:
@@ -23,13 +24,18 @@ def has_llm_credentials() -> bool:
 
 def get_llm() -> BaseChatModel | None:
     if settings.llm_provider.lower() == "groq" and settings.groq_api_key:
+        logger.info("Using Groq LLM")
         return get_groq_llm()
     if settings.llm_provider.lower() == "openrouter" and settings.openrouter_api_key:
+        logger.info("Using OpenRouter LLM")
         return get_openrouter_llm()
 
     if settings.groq_api_key:
+        logger.info("Using Groq LLM")
         return get_groq_llm()
     if settings.openrouter_api_key:
+        logger.info("Using OpenRouter LLM")
         return get_openrouter_llm()
 
+    logger.warning("No valid LLM credentials found.")
     return None

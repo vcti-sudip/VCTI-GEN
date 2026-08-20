@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
-import psycopg2
-
 from app.core.config import settings
 
 
 def get_connection() -> Any:
+    import psycopg2
+
     return psycopg2.connect(
         host=settings.postgres_host,
         port=settings.postgres_port,
@@ -39,6 +39,18 @@ def init_db() -> None:
                     role TEXT NOT NULL,
                     content TEXT NOT NULL,
                     created_at TIMESTAMPTZ DEFAULT NOW()
+                );
+                """
+            )
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS documents (
+                    document_id TEXT PRIMARY KEY,
+                    filename TEXT NOT NULL UNIQUE,
+                    file_hash TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
                 """
             )

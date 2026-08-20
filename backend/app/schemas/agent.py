@@ -1,19 +1,14 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
-from pydantic import BaseModel, Field
-
-
-class ToolCall(BaseModel):
-    name: str
-    args: dict[str, Any] = Field(default_factory=dict)
-    status: Literal["success", "failed"] = "success"
+from langchain_core.messages import BaseMessage
 
 
-class AgentState(BaseModel):
-    messages: list[Any] = Field(default_factory=list)
-    tools_used: list[ToolCall] = Field(default_factory=list)
-    answer: str = ""
-    sources: list[str] = Field(default_factory=list)
-    thread_id: str = "thread-001"
+class AgentState(TypedDict, total=False):
+    messages: list[BaseMessage]
+    route: Literal["direct", "react"]
+    tools_used: list[dict[str, Any]]
+    answer: str
+    sources: list[str]
+    thread_id: str

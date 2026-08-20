@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
+
+from app.core.config import settings
+from app.core.logging import logger
+from app.databases.repositories import (
+    delete_document_metadata,
+    get_document_by_filename,
+    list_document_metadata,
+    upsert_document_metadata,
+)
+from app.rag.chunker import chunk_documents
+from app.rag.loader import SUPPORTED_EXTENSIONS, load_documents
+from app.rag.vectorstore import build_vectorstore, delete_document_vectors
+
+
+def documents_root() -> Path:
+    root = Path(settings.documents_path).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def safe_document_path(filename: str) -> Path:
+    root = documents_root()
+    path = (root / filename).resolve()
+    if path != root and root not in path.parents:
+        raise ValueError("The document path is outside data/documents.")
+    if path.suffix.lower() not in SUPPORTED_EXTENSIONS:
+        raise ValueError("Supported files are PDF, DOCX, Markdown, TXT, and HTML.")
+    return path
+
+
+def file_hash(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for block in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def document_id_for(filename: str) -> str:
+    return str(uuid5(NAMESPACE_URL, f"vcti-doc:{filename}"))
+
+
+def index_document(filename: str, force: bool = False) -> dict:
+    path = safe_document_path(filename)
+    if not path.is_file():
+        raise FileNotFoundError(filename)
+
+    digest = file_hash(path)
+    existing = get_document_by_filename(filename)
+    if existing and existing["file_hash"] == digest and existing["status"] == "indexed" and not force:
+        return {**existing, "changed": False, "chunks": 0}
+
+    document_id = existing["document_id"] if existing else document_id_for(filename)
+    upsert_document_metadata(document_id, filename, digest, "indexing")
+    try:
+        if existing:
+            delete_document_vectors(document_id)
+        documents = load_documents(path, document_id=document_id, source=filename)
+        chunks = chunk_documents(documents)
+        ids = [str(uuid5(NAMESPACE_URL, f"{document_id}:{index}")) for index, _ in enumerate(chunks)]
+        if chunks:
+            build_vectorstore().add_documents(chunks, ids=ids)
+        upsert_document_metadata(document_id, filename, digest, "indexed")
+        logger.info("Indexed document filename=%s chunks=%s", filename, len(chunks))
+        return {"document_id": document_id, "filename": filename, "file_hash": digest, "status": "indexed", "changed": True, "chunks": len(chunks)}
+    except Exception:
+        upsert_document_metadata(document_id, filename, digest, "failed")
+        logger.exception("Document indexing failed filename=%s", filename)
+        raise
+
+
+def delete_document(filename: str) -> dict:
+    existing = get_document_by_filename(filename)
+    path = safe_document_path(filename)
+    existed = bool(existing or path.exists())
+    if existing:
+        delete_document_vectors(existing["document_id"])
+        delete_document_metadata(existing["document_id"])
+    if path.exists():
+        path.unlink()
+    return {"filename": filename, "deleted": existed}
+
+
+def list_documents() -> list[dict]:
+    return list_document_metadata()
+
+
+def index_all_documents() -> list[dict]:
+    root = documents_root()
+    current_files = {
+        str(path.relative_to(root)).replace("\\", "/")
+        for path in root.rglob("*")
+        if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
+    }
+    results = [index_document(filename) for filename in sorted(current_files)]
+    for metadata in list_document_metadata():
+        if metadata["filename"] not in current_files:
+            delete_document(metadata["filename"])
+            results.append({"filename": metadata["filename"], "deleted": True})
+    return results

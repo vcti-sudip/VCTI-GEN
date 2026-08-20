@@ -1,10 +1,38 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, File, HTTPException, UploadFile
+
+from app.rag.indexer import delete_document, index_document, list_documents, safe_document_path
+from app.schemas.responses import DocumentDeleteResponse, DocumentResponse
 
 from app.rag.vectorstore import add_documents, list_documents, similarity_search
 from app.schemas.requests import RAGIngestRequest, RAGQueryRequest
 from app.schemas.responses import RAGIngestResponse, RAGQueryResponse
 
 router = APIRouter(tags=["rag"])
+
+
+@router.get("/rag/documents")
+def documents():
+    return {"documents": list_documents()}
+
+
+@router.post("/rag/documents", response_model=DocumentResponse)
+async def upload_document(file: UploadFile = File(...)) -> DocumentResponse:
+    try:
+        filename = file.filename or ""
+        path = safe_document_path(filename)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(await file.read())
+        return DocumentResponse(**index_document(filename))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/rag/documents/{filename:path}", response_model=DocumentDeleteResponse)
+def remove_document(filename: str) -> DocumentDeleteResponse:
+    try:
+        return DocumentDeleteResponse(**delete_document(filename))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/rag/ingest", response_model=RAGIngestResponse)
@@ -20,6 +48,3 @@ def query_documents(payload: RAGQueryRequest) -> RAGQueryResponse:
     return RAGQueryResponse(query=payload.query, results=results)
 
 
-@router.get("/rag/documents")
-def list_documents_route(limit: int = 10):
-    return {"documents": list_documents(limit=limit)}

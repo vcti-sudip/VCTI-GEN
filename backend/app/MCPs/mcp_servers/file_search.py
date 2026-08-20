@@ -1,52 +1,56 @@
-from ...core.logging import logger
-from ...services.llms import get_llm
-from ...core.config import settings
+from __future__ import annotations
+
+from pathlib import Path
 
 from fastmcp import FastMCP
 
-def register_file_search_tool(mcp: FastMCP):
-    """
-    Registers the file search tool with the given FastMCP instance.
-    """
-    @mcp.tool
-    async def list_files(directory: str) -> list[str]:
-        """
-        Lists all files in the specified directory.
-        """
-        import os
+from app.core.config import settings
+from app.core.logging import logger
+
+
+def _safe_path(path: str) -> Path:
+    root = Path(settings.allowed_filesystem_root).resolve()
+    candidate = Path(path).expanduser()
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    candidate = candidate.resolve()
+    if candidate != root and root not in candidate.parents:
+        raise ValueError("The requested path is outside the allowed filesystem root.")
+    return candidate
+
+
+def register_file_search_tool(mcp: FastMCP) -> None:
+    @mcp.tool()
+    def list_files(directory: str, recursive: bool = False, extension: str | None = None) -> dict:
+        """List files and directories below the configured safe root."""
         try:
-            files = os.listdir(directory)
-            return [f for f in files if os.path.isfile(os.path.join(directory, f))]
-        except Exception as e:
-            logger.error(f"Error listing files in directory {directory}: {e}")
-            return []
-        
-    @mcp.tool
-    async def read_file(file_path: str) -> str:
-        """
-        Reads the content of the specified file.
-        """
+            path = _safe_path(directory)
+            if not path.is_dir():
+                return {"ok": False, "error": "Directory does not exist.", "items": []}
+            entries = path.rglob("*") if recursive else path.iterdir()
+            items = []
+            for entry in sorted(entries):
+                if extension and entry.is_file() and entry.suffix.lower() != extension.lower():
+                    continue
+                items.append({"name": str(entry.relative_to(path)), "type": "directory" if entry.is_dir() else "file", "size": entry.stat().st_size if entry.is_file() else None, "modified": entry.stat().st_mtime})
+            return {"ok": True, "directory": str(path), "items": items}
+        except Exception as exc:
+            logger.warning("Filesystem tool failed: %s", exc)
+            return {"ok": False, "error": str(exc), "items": []}
+
+    @mcp.tool()
+    def read_file(file_path: str) -> dict:
+        """Read a UTF-8 text file below the configured safe root."""
         try:
-            with open(file_path, 'r') as file:
-                return file.read()
-        except Exception as e:
-            logger.error(f"Error reading file {file_path}: {e}")
-            return ""
-        
-    @mcp.tool
-    async def new_file(file_path: str, content: str) -> str:
-        """
-        Creates a new file with the specified content.
-        """
-        try:
-            with open(file_path, 'w') as file:
-                file.write(content)
-            return f"File {file_path} created successfully."
-        except Exception as e:
-            logger.error(f"Error creating file {file_path}: {e}")
-            return f"Error creating file {file_path}: {e}"
-        
+            path = _safe_path(file_path)
+            if not path.is_file():
+                return {"ok": False, "error": "File does not exist.", "content": ""}
+            return {"ok": True, "path": str(path), "content": path.read_text(encoding="utf-8")}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "content": ""}
+
+
 if __name__ == "__main__":
-    mcp = FastMCP('file_search')
-    register_file_search_tool(mcp)
-    mcp.run(transport="streamable-http", port=8001)
+    server = FastMCP("filesystem")
+    register_file_search_tool(server)
+    server.run(transport="streamable-http", port=8001)

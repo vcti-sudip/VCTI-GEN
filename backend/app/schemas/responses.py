@@ -23,3 +23,17 @@ class RAGIngestResponse(BaseModel):
 class RAGQueryResponse(BaseModel):
     query: str
     results: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class DocumentResponse(BaseModel):
+    document_id: str
+    filename: str
+    file_hash: str | None = None
+    status: str
+    changed: bool = True
+    chunks: int = 0
+
+
+class DocumentDeleteResponse(BaseModel):
+    filename: str
+    deleted: bool

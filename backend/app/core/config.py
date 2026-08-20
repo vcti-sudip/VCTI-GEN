@@ -16,8 +16,23 @@ class Settings(BaseSettings):
     postgres_user: str = "postgres"
     postgres_password: str = "postgres"
 
-    chroma_persist_directory: str = "./data/chroma"
-    chroma_collection_name: str = "knowledge_base"
+    qdrant_path: str = "./data/qdrant"
+    qdrant_collection_name: str = "knowledge_base"
+    embedding_dimension: int = 384
+    documents_path: str = "./data/documents"
+    allowed_filesystem_root: str = "."
+    rag_chunk_size: int = 800
+    rag_chunk_overlap: int = 120
+    rag_top_k: int = 4
+    embedding_model: str = "all-MiniLM-L6-v2"
+    weather_api_key: str = ""
+    weather_base_url: str = "https://api.weatherapi.com/v1"
+    tavily_api_key: str = ""
+    mcp_filesystem_url: str = "http://localhost:8001/mcp"
+    mcp_weather_url: str = "http://localhost:8002/mcp"
+    mcp_websearch_url: str = "http://localhost:8003/mcp"
+    mcp_rag_url: str = "http://localhost:8004/mcp"
+    mcp_scraper_url: str = "http://localhost:8005/mcp"
 
     llm_provider: str = "openrouter"
     openrouter_api_key: str = ""

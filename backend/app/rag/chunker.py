@@ -1,13 +1,13 @@
-from core.config import Settings, settings
-from core.logging import logger
+from app.core.config import settings
+from app.core.logging import logger
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.documents import Document
 
 
 
 _text_splitter = RecursiveCharacterTextSplitter(
-    chunk_size=settings.CHUNK_SIZE,
-    chunk_overlap=settings.CHUNK_OVERLAP
+    chunk_size=settings.rag_chunk_size,
+    chunk_overlap=settings.rag_chunk_overlap,
 )
 
 def chunk_documents(documents):

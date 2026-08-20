@@ -1,33 +1,54 @@
+from __future__ import annotations
+
 from pathlib import Path
 
-from langchain_community.document_loaders import DirectoryLoader, PyPDFLoader
-from core.logging import logger
+from bs4 import BeautifulSoup
+from langchain_community.document_loaders import PyPDFLoader
+from langchain_core.documents import Document
 
-def _add_text_metadata(documents, document_id, source):
-    for document in documents:
-        document.metadata.update({
-            "document_id": document_id,
-            "page": document.metadata.get("page", 0) + 1,
-            "source": source,
-            "element_type": "text",
-        })
-    return documents
+from app.core.logging import logger
 
 
-def load_documents(path, document_id=None, source=None):
-    """Load one PDF with multimodal enrichment, or all PDFs in a directory."""
+SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".md", ".markdown", ".txt", ".html", ".htm"}
+
+
+def _metadata(document_id: str, source: str, page: int = 1) -> dict:
+    return {"document_id": document_id, "source": source, "page": page, "element_type": "text"}
+
+
+def load_documents(path: str | Path, document_id: str | None = None, source: str | None = None) -> list[Document]:
+    """Load one supported file or every supported file below a directory."""
     path = Path(path)
-    if path.is_file() and path.suffix.lower() == ".pdf":
-        document_id = document_id or path.stem
-        source = source or path.name
-        loader = PyPDFLoader(str(path))
-    elif path.is_dir():
-        loader = DirectoryLoader(str(path), glob="**/*.pdf", loader_cls=PyPDFLoader)
-    else:
-        raise ValueError("Provide a PDF file or a directory containing PDFs.")
+    if path.is_dir():
+        documents: list[Document] = []
+        for file_path in sorted(path.rglob("*")):
+            if file_path.is_file() and file_path.suffix.lower() in SUPPORTED_EXTENSIONS:
+                documents.extend(load_documents(file_path))
+        return documents
 
-    docs = loader.load()
-    if path.is_file():
-        docs = _add_text_metadata(docs, document_id, source)
-    logger.info("Loaded %s text pages from %s", len(docs), path)
-    return docs
+    if not path.is_file() or path.suffix.lower() not in SUPPORTED_EXTENSIONS:
+        raise ValueError(f"Unsupported document path: {path}")
+
+    document_id = document_id or path.stem
+    source = source or path.name
+    extension = path.suffix.lower()
+
+    if extension == ".pdf":
+        loaded = PyPDFLoader(str(path)).load()
+        documents = [
+            Document(page_content=item.page_content, metadata=_metadata(document_id, source, index + 1))
+            for index, item in enumerate(loaded)
+        ]
+    elif extension == ".docx":
+        from docx import Document as DocxDocument
+
+        docx = DocxDocument(str(path))
+        text = "\n".join(paragraph.text for paragraph in docx.paragraphs if paragraph.text.strip())
+        documents = [Document(page_content=text, metadata=_metadata(document_id, source))]
+    else:
+        raw = path.read_text(encoding="utf-8", errors="ignore")
+        text = BeautifulSoup(raw, "html.parser").get_text("\n", strip=True) if extension in {".html", ".htm"} else raw
+        documents = [Document(page_content=text, metadata=_metadata(document_id, source))]
+
+    logger.info("Loaded %s document units from %s", len(documents), path)
+    return documents

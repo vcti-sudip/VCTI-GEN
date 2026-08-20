@@ -10,5 +10,13 @@
     "websearch": {
         "transport": "streamable_http",
         "url": "http://localhost:8003/mcp"
+    },
+    "rag": {
+        "transport": "streamable_http",
+        "url": "http://localhost:8004/mcp"
+    },
+    "scraper": {
+        "transport": "streamable_http",
+        "url": "http://localhost:8005/mcp"
     }
 }

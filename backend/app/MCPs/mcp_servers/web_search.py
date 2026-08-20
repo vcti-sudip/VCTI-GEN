@@ -1,13 +1,11 @@
-from ...core.logging import logger
-from ...services.llms import get_llm
-from ...core.config import settings
-
 from fastmcp import FastMCP
 from duckduckgo_search import DDGS
-from tavily import TavilyClient
+
+from app.core.config import settings
+from app.core.logging import logger
 
 
-async def register_web_search_tool(mcp: FastMCP):
+def register_web_search_tool(mcp: FastMCP) -> None:
     """
     Registers the web search tool with the given FastMCP instance.
     """
@@ -25,30 +23,25 @@ async def register_web_search_tool(mcp: FastMCP):
         """
         results = []
         try:
-            tavily_client = TavilyClient(api_key=settings.TAVILY_API_KEY)
-            tavily_results = tavily_client.search(query, limit=num_results)
-            for result in tavily_results:
-                results.append({
-                    "title": result.get("title"),
-                    "url": result.get("url"),
-                    "snippet": result.get("description")
-                })
-            return results
+            if settings.tavily_api_key:
+                from tavily import TavilyClient
 
-        except Exception as e:
-            logger.error(f"Error during Tavily search for query '{query}': {e}")
-            try:
-                with DDGS() as ddgs:
-                    for result in ddgs.text(query, max_results=num_results):
-                        results.append({
-                            "title": result.get("title"),
-                            "url": result.get("href"),
-                            "snippet": result.get("body")
-                        })
+                tavily_results = TavilyClient(api_key=settings.tavily_api_key).search(query, max_results=num_results).get("results", [])
+                for result in tavily_results:
+                    results.append({"title": result.get("title"), "url": result.get("url"), "snippet": result.get("content")})
                 return results
-            except Exception as e:
-                logger.error(f"Error during DuckDuckGo search for query '{query}': {e}")
-                return []
+
+            with DDGS() as ddgs:
+                for result in ddgs.text(query, max_results=num_results):
+                    results.append({
+                        "title": result.get("title"),
+                        "url": result.get("href"),
+                        "snippet": result.get("body"),
+                    })
+            return results
+        except Exception as exc:
+            logger.error("Web search failed for '%s': %s", query, exc)
+            return {"ok": False, "error": str(exc), "results": []}
             
             
 if __name__ == "__main__":

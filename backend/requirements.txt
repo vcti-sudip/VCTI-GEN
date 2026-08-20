@@ -22,15 +22,18 @@ lxml[html_clean]
 duckduckgo-search
 tavily-python
 
-chromadb
+qdrant-client
+langchain-qdrant
 sentence-transformers
 
 pypdf
+python-docx
 python-dotenv
 pydantic
 pydantic-settings
 
 fastapi
+python-multipart
 uvicorn
 psycopg2-binary
 
