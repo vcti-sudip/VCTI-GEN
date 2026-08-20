@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     app_env: str = "development"
     debug: bool = True
     secret_key: str = "dev-secret-key"
+    jwt_secret_key: str = "change-this-jwt-secret-in-production"
+    jwt_expire_minutes: int = 10080
 
     postgres_host: str = "localhost"
     postgres_port: int = 5432
@@ -36,9 +38,11 @@ class Settings(BaseSettings):
 
     llm_provider: str = "openrouter"
     openrouter_api_key: str = ""
-    openrouter_model: str = "openai/gpt-4o-mini"
+    openrouter_model: str = "nvidia/nemotron-3-nano-30b-a3b:free"
     groq_api_key: str = ""
-    groq_model: str = "llama-3.1-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
+    gemini_model: str = "gemini-2.5-flash"
+    google_api_key: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

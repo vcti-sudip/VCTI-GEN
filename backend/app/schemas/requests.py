@@ -5,7 +5,8 @@ from pydantic import BaseModel, Field
 
 class ChatRequest(BaseModel):
     query: str = Field(..., min_length=1)
-    thread_id: Optional[str] = None
+    conversation_id: Optional[str] = None
+    thread_id: Optional[str] = None  # Backwards-compatible alias for older clients.
 
 
 class DocumentItem(BaseModel):

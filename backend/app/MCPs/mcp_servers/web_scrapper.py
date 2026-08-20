@@ -34,4 +34,4 @@ def register_web_scraper_tool(mcp: FastMCP) -> None:
 if __name__ == "__main__":
     server = FastMCP("web_scraper")
     register_web_scraper_tool(server)
-    server.run(transport="streamable-http", port=8005)
+    server.run(transport="streamable-http", host="0.0.0.0", port=8005)

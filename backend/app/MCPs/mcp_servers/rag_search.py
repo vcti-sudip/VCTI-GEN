@@ -23,4 +23,4 @@ def register_rag_search_tool(mcp: FastMCP) -> None:
 if __name__ == "__main__":
     server = FastMCP("rag")
     register_rag_search_tool(server)
-    server.run(transport="streamable-http", port=8004)
+    server.run(transport="streamable-http", host="0.0.0.0", port=8004)

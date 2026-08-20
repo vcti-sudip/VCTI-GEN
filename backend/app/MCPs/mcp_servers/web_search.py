@@ -47,4 +47,4 @@ def register_web_search_tool(mcp: FastMCP) -> None:
 if __name__ == "__main__":
     mcp = FastMCP('web_search')
     register_web_search_tool(mcp)
-    mcp.run(transport="streamable-http", port=8003)
+    mcp.run(transport="streamable-http", host="0.0.0.0", port=8003)

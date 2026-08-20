@@ -6,6 +6,7 @@ langchain-openrouter
 langchain-groq
 langchain-huggingface
 langchain-text-splitters
+langchain-mcp-adapters
 
 mcp
 fastmcp

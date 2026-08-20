@@ -1,9 +1,15 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.apis.routes.chat import router as chat_router
+from app.apis.routes.auth import router as auth_router
+from app.apis.routes.conversations import router as conversations_router
+from app.apis.routes.admin import router as admin_router
 from app.apis.routes.health import router as health_router
 from app.apis.routes.rag import router as rag_router
 from app.core.config import settings
+from app.databases.auth_repository import ensure_admin_user
+from app.databases.connection import init_db
 
 app = FastAPI(
     title=settings.app_name,
@@ -12,7 +18,27 @@ app = FastAPI(
     debug=settings.debug,
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.on_event("startup")
+def initialize_database() -> None:
+    init_db()
+    ensure_admin_user()
+
+
 app.include_router(health_router, prefix="/api")
+app.include_router(auth_router, prefix="/api")
+app.include_router(conversations_router, prefix="/api")
+app.include_router(admin_router, prefix="/api")
 app.include_router(chat_router, prefix="/api")
 app.include_router(rag_router, prefix="/api")
 

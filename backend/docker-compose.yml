@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   api:
     build: .
@@ -14,10 +12,81 @@ services:
       POSTGRES_DB: agentdb
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
+      MCP_FILESYSTEM_URL: http://mcp-filesystem:8001/mcp
+      MCP_WEATHER_URL: http://mcp-weather:8002/mcp
+      MCP_WEBSEARCH_URL: http://mcp-websearch:8003/mcp
+      MCP_RAG_URL: http://mcp-rag:8004/mcp
+      MCP_SCRAPER_URL: http://mcp-scraper:8005/mcp
     depends_on:
       - postgres
+      - mcp-filesystem
+      - mcp-weather
+      - mcp-websearch
+      - mcp-rag
+      - mcp-scraper
     volumes:
       - ./app:/app/app
+      - ./data:/app/data
+
+  mcp-filesystem:
+    build: .
+    container_name: vcti-mcp-filesystem
+    command: python -m app.MCPs.mcp_servers.file_search
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    volumes:
+      - ./app:/app/app
+      - ./data:/app/data
+
+  mcp-weather:
+    build: .
+    container_name: vcti-mcp-weather
+    command: python -m app.MCPs.mcp_servers.weather_search
+    ports:
+      - "8002:8002"
+    env_file:
+      - .env
+    volumes:
+      - ./app:/app/app
+      - ./data:/app/data
+
+  mcp-websearch:
+    build: .
+    container_name: vcti-mcp-websearch
+    command: python -m app.MCPs.mcp_servers.web_search
+    ports:
+      - "8003:8003"
+    env_file:
+      - .env
+    volumes:
+      - ./app:/app/app
+      - ./data:/app/data
+
+  mcp-rag:
+    build: .
+    container_name: vcti-mcp-rag
+    command: python -m app.MCPs.mcp_servers.rag_search
+    ports:
+      - "8004:8004"
+    env_file:
+      - .env
+    volumes:
+      - ./app:/app/app
+      - ./data:/app/data
+
+  mcp-scraper:
+    build: .
+    container_name: vcti-mcp-scraper
+    command: python -m app.MCPs.mcp_servers.web_scrapper
+    ports:
+      - "8005:8005"
+    env_file:
+      - .env
+    volumes:
+      - ./app:/app/app
+      - ./data:/app/data
 
   postgres:
     image: postgres:16-alpine

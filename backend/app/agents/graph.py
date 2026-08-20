@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Literal
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 
 from app.MCPs.mcp_clients.registry import load_all_tools
@@ -37,8 +37,8 @@ async def arun_agent(
     thread_id = thread_id or "thread-001"
     tools = await load_all_tools()
     history = [
-        HumanMessage(content=item["content"])
-        if item["role"] == "user"
+        HumanMessage(content=item["content"]) if item["role"] == "user"
+        else SystemMessage(content=item["content"]) if item["role"] == "system"
         else AIMessage(content=item["content"])
         for item in (chat_history or [])
     ]

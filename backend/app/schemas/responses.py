@@ -10,7 +10,7 @@ class HealthResponse(BaseModel):
 class ChatResponse(BaseModel):
     answer: str
     tools_used: List[Dict[str, Any]] = Field(default_factory=list)
-    sources: List[str] = Field(default_factory=list)
+    sources: List[Any] = Field(default_factory=list)
     thread_id: str
 
 

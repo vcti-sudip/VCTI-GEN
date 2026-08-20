@@ -10,5 +10,5 @@ class AgentState(TypedDict, total=False):
     route: Literal["direct", "react"]
     tools_used: list[dict[str, Any]]
     answer: str
-    sources: list[str]
+    sources: list[Any]
     thread_id: str

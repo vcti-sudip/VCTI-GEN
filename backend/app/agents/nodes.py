@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.prebuilt import create_react_agent
 
 from app.agents.prompts import DECISION_PROMPT, REACT_SYSTEM_PROMPT
@@ -21,6 +21,27 @@ def _decision_payload(content: str) -> dict[str, Any]:
         return {"use_tools": use_tools, "answer": "" if use_tools else content.strip()}
 
 
+def _rag_sources(messages: list[Any]) -> list[dict[str, Any]]:
+    """Extract compact, UI-safe citation details from the RAG MCP tool response."""
+    sources: list[dict[str, Any]] = []
+    for message in messages:
+        if not isinstance(message, ToolMessage):
+            continue
+        try:
+            payload = json.loads(message.content)
+            for result in payload.get("results", []):
+                metadata = result.get("metadata", {})
+                sources.append({
+                    "source": metadata.get("source", metadata.get("filename", "Knowledge base")),
+                    "page": metadata.get("page", metadata.get("page_number")),
+                    "score": result.get("score"),
+                    "chunk": result.get("content", "")[:700],
+                })
+        except (TypeError, ValueError, json.JSONDecodeError):
+            continue
+    return sources
+
+
 def decision_node(state: AgentState) -> dict[str, Any]:
     """Decide whether the request should go to the MCP ReAct agent."""
     llm = get_llm()
@@ -29,7 +50,8 @@ def decision_node(state: AgentState) -> dict[str, Any]:
     if llm is None:
         return {"route": "direct", "answer": "The agent LLM is not configured.", "tools_used": []}
 
-    response = llm.invoke([SystemMessage(content=DECISION_PROMPT.format(query=query))])
+    prompt = DECISION_PROMPT.replace("{query}", query)
+    response = llm.invoke([SystemMessage(content=prompt)])
     decision = _decision_payload(response.content)
     logger.info("Tool decision: use_tools=%s", decision["use_tools"])
     return {
@@ -63,4 +85,4 @@ async def react_node(state: AgentState, tools: list[Any], react_agent: Any | Non
         if isinstance(message, AIMessage)
         for call in message.tool_calls or []
     ]
-    return {"messages": messages, "answer": answer, "tools_used": tools_used}
+    return {"messages": messages, "answer": answer, "tools_used": tools_used, "sources": _rag_sources(messages)}

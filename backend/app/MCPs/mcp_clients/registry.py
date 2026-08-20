@@ -5,6 +5,9 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+from app.core.config import settings
+from app.core.logging import logger
+
 
 _CONFIG_PATH = Path(__file__).resolve().parents[1] / "mcp_config.json"
 
@@ -13,7 +16,9 @@ def get_server_config(name: str) -> dict[str, Any]:
     config = json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
     if name not in config:
         raise KeyError(f"Unknown MCP server: {name}")
-    return config[name]
+    server = dict(config[name])
+    server["url"] = _server_urls()[name]
+    return server
 
 
 async def load_all_tools() -> list[Any]:
@@ -31,6 +36,10 @@ async def load_all_tools() -> list[Any]:
         load_scraper_tools(),
         return_exceptions=True,
     )
+    for server_name, result in zip(("filesystem", "weather", "websearch", "rag", "scraper"), results):
+        if isinstance(result, Exception):
+            logger.warning("Could not load tools from MCP server '%s': %s", server_name, result)
+
     return [tool for result in results if isinstance(result, list) for tool in result]
 
 
@@ -47,4 +56,16 @@ async def load_tools_by_server() -> dict[str, list[Any]]:
 
 
 def get_server_config_map() -> dict[str, Any]:
-    return json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
+    config = json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
+    urls = _server_urls()
+    return {name: {**server, "url": urls[name]} for name, server in config.items()}
+
+
+def _server_urls() -> dict[str, str]:
+    return {
+        "filesystem": settings.mcp_filesystem_url,
+        "weather": settings.mcp_weather_url,
+        "websearch": settings.mcp_websearch_url,
+        "rag": settings.mcp_rag_url,
+        "scraper": settings.mcp_scraper_url,
+    }
