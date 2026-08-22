@@ -1,12 +1,17 @@
 langchain
 langgraph
+langgraph-checkpoint-postgres
 langchain-community
 langchain-core
 langchain-openrouter
 langchain-groq
+langchain-ollama
+langchain-google-genai
 langchain-huggingface
 langchain-text-splitters
 langchain-mcp-adapters
+
+fastembed
 
 mcp
 fastmcp
@@ -37,6 +42,7 @@ fastapi
 python-multipart
 uvicorn
 psycopg2-binary
+psycopg[binary,pool]
 
 pytest
 

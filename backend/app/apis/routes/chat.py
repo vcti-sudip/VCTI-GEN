@@ -7,9 +7,9 @@ import re
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
-from app.agents.graph import run_agent
+from app.agents.graph import arun_agent
 from app.apis.dependencies import get_current_user
-from app.databases.conversation_repository import add_message, add_tool_executions, create_conversation, get_conversation, get_memory_context, update_conversation_summary
+from app.databases.conversation_repository import add_message, add_tool_executions, create_conversation, get_conversation, get_memory_context, opening_message_title, set_opening_message_title, update_conversation_summary
 from app.schemas.requests import ChatRequest
 from app.schemas.responses import ChatResponse
 
@@ -17,10 +17,10 @@ router = APIRouter(tags=["chat"])
 
 
 @router.post("/chat", response_model=ChatResponse)
-def chat(request: ChatRequest, user: dict = Depends(get_current_user)) -> ChatResponse:
+async def chat(request: ChatRequest, user: dict = Depends(get_current_user)) -> ChatResponse:
     conversation_id, history, _ = _prepare_conversation(request, user)
     add_message(conversation_id, "user", request.query)
-    result = run_agent(request.query, thread_id=conversation_id, chat_history=history)
+    result = await arun_agent(request.query, thread_id=conversation_id, chat_history=history)
     assistant = add_message(conversation_id, "assistant", result["answer"], {"tools_used": result["tools_used"], "sources": result["sources"]})
     add_tool_executions(conversation_id, assistant["id"], result["tools_used"])
     update_conversation_summary(conversation_id, user["id"], request.query, result["answer"])
@@ -33,8 +33,9 @@ def _prepare_conversation(request: ChatRequest, user: dict) -> tuple[str, list[d
     if conversation_id:
         if not get_conversation(conversation_id, user["id"]):
             raise HTTPException(status_code=404, detail="Conversation not found")
+        set_opening_message_title(conversation_id, user["id"], request.query)
     else:
-        conversation_id = create_conversation(user["id"], request.query[:70])["id"]
+        conversation_id = create_conversation(user["id"], opening_message_title(request.query))["id"]
     summary, recent_messages = get_memory_context(conversation_id, user["id"])
     history = ([{"role": "system", "content": f"Conversation memory summary: {summary}"}] if summary else []) + recent_messages
     return conversation_id, history, bool(history)
@@ -66,7 +67,7 @@ async def stream_chat(request: ChatRequest, user: dict = Depends(get_current_use
         else:
             yield _event("stage", {"stage": "Selecting Tool"})
         yield _event("stage", {"stage": "Generating Response"})
-        task = asyncio.create_task(asyncio.to_thread(run_agent, request.query, conversation_id, history))
+        task = asyncio.create_task(arun_agent(request.query, conversation_id, history))
         try:
             result = await task
             answer = result["answer"]

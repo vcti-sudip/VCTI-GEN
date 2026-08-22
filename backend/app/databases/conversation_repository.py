@@ -1,16 +1,51 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from uuid import uuid4
 
 from app.databases.connection import get_connection
 
 
+_TITLE_STOP_WORDS = {
+    "a", "an", "and", "are", "at", "can", "could", "do", "does", "for",
+    "how", "i", "in", "is", "it", "me", "of", "on", "please", "tell",
+    "the", "to", "was", "what", "when", "where", "which", "who", "why", "you",
+}
+
+
+def opening_message_title(query: str) -> str:
+    """Create a compact 2–3 word chat title from the opening user message."""
+    words = re.findall(r"[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)?", query)
+    meaningful = [word for word in words if word.lower() not in _TITLE_STOP_WORDS]
+    selected = (meaningful or words)[:3]
+    return " ".join(word if word.isupper() else word.capitalize() for word in selected)[:60] or "New chat"
+
+
+def set_opening_message_title(conversation_id: str, user_id: str, query: str) -> None:
+    """Rename only untouched placeholder chats; manual names are preserved."""
+    title = opening_message_title(query)
+    with get_connection() as conn, conn.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE conversations
+            SET title = %s, updated_at = NOW()
+            WHERE id = %s AND user_id = %s AND (title = 'New chat' OR title = '')
+            """,
+            (title, conversation_id, user_id),
+        )
+        conn.commit()
+
+
 def create_conversation(user_id: str, title: str = "New chat") -> dict[str, Any]:
     conversation_id = str(uuid4())
     with get_connection() as conn, conn.cursor() as cursor:
         cursor.execute("INSERT INTO conversations (id, user_id, title) VALUES (%s, %s, %s)", (conversation_id, user_id, title))
+        cursor.execute(
+            "INSERT INTO conversation_summaries (conversation_id, summary) VALUES (%s, '')",
+            (conversation_id,),
+        )
         conn.commit()
     return get_conversation(conversation_id, user_id) or {}
 
@@ -28,7 +63,17 @@ def list_conversations(user_id: str, search: str | None = None) -> list[dict[str
 
 def get_conversation(conversation_id: str, user_id: str) -> dict[str, Any] | None:
     with get_connection() as conn, conn.cursor() as cursor:
-        cursor.execute("SELECT id, title, created_at, updated_at, summary FROM conversations WHERE id = %s AND user_id = %s", (conversation_id, user_id))
+        cursor.execute(
+            """
+            SELECT conversations.id, conversations.title, conversations.created_at,
+                   conversations.updated_at, COALESCE(conversation_summaries.summary, '')
+            FROM conversations
+            LEFT JOIN conversation_summaries
+              ON conversation_summaries.conversation_id = conversations.id
+            WHERE conversations.id = %s AND conversations.user_id = %s
+            """,
+            (conversation_id, user_id),
+        )
         row = cursor.fetchone()
         return dict(zip(("id", "title", "created_at", "updated_at", "summary"), row)) if row else None
 
@@ -79,12 +124,28 @@ def get_memory_context(conversation_id: str, user_id: str) -> tuple[str, list[di
     conversation = get_conversation(conversation_id, user_id)
     if not conversation:
         return "", []
-    messages = get_messages(conversation_id, user_id, limit=4)
-    return conversation.get("summary", ""), [
-        {"role": item["role"], "content": item["content"]}
-        for item in messages
-        if item["role"] in {"user", "assistant"}
-    ]
+    # Read a little further back so a cancelled/failed turn cannot displace a
+    # complete exchange from the short-term context. Only complete user ->
+    # assistant pairs are supplied to the model.
+    messages = get_messages(conversation_id, user_id, limit=12)
+    exchanges: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    pending_user: dict[str, Any] | None = None
+    for item in messages:
+        if item["role"] == "user":
+            pending_user = item
+        elif item["role"] == "assistant" and pending_user is not None:
+            exchanges.append((pending_user, item))
+            pending_user = None
+
+    recent_messages: list[dict[str, str]] = []
+    for user_message, assistant_message in exchanges[-2:]:
+        recent_messages.extend(
+            (
+                {"role": "user", "content": user_message["content"]},
+                {"role": "assistant", "content": assistant_message["content"]},
+            )
+        )
+    return conversation.get("summary", ""), recent_messages
 
 
 def update_conversation_summary(conversation_id: str, user_id: str, user_query: str, assistant_answer: str) -> str:
@@ -98,7 +159,19 @@ def update_conversation_summary(conversation_id: str, user_id: str, user_query: 
     # Keep enough continuity for follow-ups while keeping the context inexpensive.
     summary = summary[-1800:]
     with get_connection() as conn, conn.cursor() as cursor:
-        cursor.execute("UPDATE conversations SET summary = %s, updated_at = NOW() WHERE id = %s AND user_id = %s", (summary, conversation_id, user_id))
+        cursor.execute(
+            """
+            INSERT INTO conversation_summaries (conversation_id, summary, updated_at)
+            VALUES (%s, %s, NOW())
+            ON CONFLICT (conversation_id) DO UPDATE
+            SET summary = EXCLUDED.summary, updated_at = EXCLUDED.updated_at
+            """,
+            (conversation_id, summary),
+        )
+        cursor.execute(
+            "UPDATE conversations SET updated_at = NOW() WHERE id = %s AND user_id = %s",
+            (conversation_id, user_id),
+        )
         conn.commit()
     return summary
 

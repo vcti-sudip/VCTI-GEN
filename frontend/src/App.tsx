@@ -59,6 +59,19 @@ const detail = (data: unknown, fallback: string) =>
   typeof data === "object" && data && "detail" in data
     ? String(data.detail)
     : fallback;
+const openingChatTitle = (text: string) => {
+  const ignored = new Set([
+    "a", "an", "and", "are", "at", "can", "could", "do", "does", "for",
+    "how", "i", "in", "is", "it", "me", "of", "on", "please", "tell",
+    "the", "to", "was", "what", "when", "where", "which", "who", "why", "you",
+  ]);
+  const words = text.match(/[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)?/g) ?? [];
+  const selected = words.filter((word) => !ignored.has(word.toLowerCase()));
+  return (selected.length ? selected : words)
+    .slice(0, 3)
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join(" ");
+};
 
 export default function App() {
   const [session, setSession] = useState<{
@@ -217,6 +230,7 @@ function Workspace({
     ),
     [online, setOnline] = useState(false),
     [menu, setMenu] = useState(false),
+    [recentChatsOpen, setRecentChatsOpen] = useState(() => localStorage.getItem("vcti-recent-chats-open") === "true"),
     [documentsOpen, setDocumentsOpen] = useState(false),
     [contextLoaded, setContextLoaded] = useState(false),
     [dashboard, setDashboard] = useState(false),
@@ -297,6 +311,8 @@ function Workspace({
       localStorage.setItem("vcti-active-chat", created.id);
       setMessages([]);
       setSearch("");
+      setRecentChatsOpen(true);
+      localStorage.setItem("vcti-recent-chats-open", "true");
       setChats((current) => [created, ...current.filter((chat) => chat.id !== created.id)]);
       await loadChats("");
       setMenu(false);
@@ -348,6 +364,16 @@ function Workspace({
     setQuery("");
     setError("");
     setContextLoaded(false);
+    if (active) {
+      const title = openingChatTitle(content);
+      if (title) {
+        setChats((current) =>
+          current.map((chat) =>
+            chat.id === active && chat.title === "New chat" ? { ...chat, title } : chat,
+          ),
+        );
+      }
+    }
     const controller = new AbortController();
     setAborter(controller);
     const pending = crypto.randomUUID();
@@ -508,39 +534,51 @@ function Workspace({
             <input
               placeholder="Search chats"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                if (e.target.value && !recentChatsOpen) {
+                  setRecentChatsOpen(true);
+                  localStorage.setItem("vcti-recent-chats-open", "true");
+                }
+              }}
             />
           </div>
-          <section className="side-section conversation-section">
+          <section className={`side-section conversation-section ${recentChatsOpen ? "expanded" : ""}`}>
             <div className="section-title">
-              <span>Recent chats</span>
-              <button className="plain-btn" onClick={exportChat}>
+              <button className="documents-trigger" aria-expanded={recentChatsOpen} onClick={() => { const next = !recentChatsOpen; setRecentChatsOpen(next); localStorage.setItem("vcti-recent-chats-open", String(next)); }}>
+                Recent chats <span>{chats.length}</span><small>{recentChatsOpen ? "−" : "+"}</small>
+              </button>
+              <button className="plain-btn" onClick={exportChat} title="Export active chat">
                 <Clipboard size={14} />
               </button>
             </div>
-            {chats.map((chat) => (
-              <div
-                className={`conversation ${active === chat.id ? "active" : ""}`}
-                key={chat.id}
-              >
-                <button onClick={() => void open(chat.id)}>
-                  <Bot size={15} />
-                  <span>
-                    <strong>{chat.title}</strong>
-                    <small>
-                      {new Date(chat.updated_at).toLocaleDateString()}
-                    </small>
-                  </span>
-                </button>
-                <details>
-                  <summary>•••</summary>
-                  <button onClick={() => void rename(chat)}>Rename</button>
-                  <button onClick={() => void removeChat(chat.id)}>
-                    Delete
-                  </button>
-                </details>
+            <div className="chat-history-collapse">
+              <div className="chat-history-list">
+                {chats.map((chat) => (
+                  <div
+                    className={`conversation ${active === chat.id ? "active" : ""}`}
+                    key={chat.id}
+                  >
+                    <button onClick={() => void open(chat.id)}>
+                      <Bot size={15} />
+                      <span>
+                        <strong>{chat.title}</strong>
+                        <small>
+                          {new Date(chat.updated_at).toLocaleDateString()}
+                        </small>
+                      </span>
+                    </button>
+                    <details>
+                      <summary>•••</summary>
+                      <button onClick={() => void rename(chat)}>Rename</button>
+                      <button onClick={() => void removeChat(chat.id)}>
+                        Delete
+                      </button>
+                    </details>
+                  </div>
+                ))}
               </div>
-            ))}
+            </div>
           </section>
           <section className={`side-section documents-section ${documentsOpen ? "expanded" : ""}`}>
             <div className="section-title documents-toggle" onClick={() => setDocumentsOpen(!documentsOpen)}>
@@ -560,40 +598,44 @@ function Workspace({
                 </label>
               )}
             </div>
-            <div className="documents-collapse">{docs.length ? (
-              docs.map((doc) => (
-                <div className="document-row" key={doc.document_id}>
-                  <FileText size={16} />
-                  <span className="document-details">
-                    <strong>{doc.filename}</strong>
-                    <small>
-                      {doc.filename.split(".").pop()?.toUpperCase()} ·{" "}
-                      {doc.status}
-                    </small>
-                  </span>
-                  <span className={`doc-status ${doc.status.toLowerCase()}`}>
-                    {doc.status === "indexed" ? (
-                      <Check size={12} />
-                    ) : (
-                      <RefreshCw size={12} className="spin" />
-                    )}
-                  </span>
-                  {user.role === "admin" && (
-                    <button
-                      className="delete-doc"
-                      onClick={() => void deleteDoc(doc.filename)}
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  )}
-                </div>
-              ))
-            ) : (
-              <div className="empty-docs">
-                <FolderOpen size={20} />
-                No documents yet
+            <div className="documents-collapse">
+              <div className="documents-list">
+                {docs.length ? (
+                  docs.map((doc) => (
+                    <div className="document-row" key={doc.document_id}>
+                      <FileText size={16} />
+                      <span className="document-details">
+                        <strong>{doc.filename}</strong>
+                        <small>
+                          {doc.filename.split(".").pop()?.toUpperCase()} ·{" "}
+                          {doc.status}
+                        </small>
+                      </span>
+                      <span className={`doc-status ${doc.status.toLowerCase()}`}>
+                        {doc.status === "indexed" ? (
+                          <Check size={12} />
+                        ) : (
+                          <RefreshCw size={12} className="spin" />
+                        )}
+                      </span>
+                      {user.role === "admin" && (
+                        <button
+                          className="delete-doc"
+                          onClick={() => void deleteDoc(doc.filename)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  ))
+                ) : (
+                  <div className="empty-docs">
+                    <FolderOpen size={20} />
+                    No documents yet
+                  </div>
+                )}
               </div>
-            )}</div>
+            </div>
           </section>
           <div className="sidebar-footer">
             <div className="profile">

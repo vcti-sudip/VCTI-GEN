@@ -17,6 +17,8 @@ services:
       MCP_WEBSEARCH_URL: http://mcp-websearch:8003/mcp
       MCP_RAG_URL: http://mcp-rag:8004/mcp
       MCP_SCRAPER_URL: http://mcp-scraper:8005/mcp
+      # The API runs in Docker while Ollama runs locally on Windows.
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
     depends_on:
       - postgres
       - mcp-filesystem

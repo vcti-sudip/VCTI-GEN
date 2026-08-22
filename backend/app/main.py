@@ -8,6 +8,7 @@ from app.apis.routes.admin import router as admin_router
 from app.apis.routes.health import router as health_router
 from app.apis.routes.rag import router as rag_router
 from app.core.config import settings
+from app.agents.checkpointer import close_checkpointer, setup_checkpointer
 from app.databases.auth_repository import ensure_admin_user
 from app.databases.connection import init_db
 
@@ -23,6 +24,8 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5174",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -30,9 +33,15 @@ app.add_middleware(
 )
 
 @app.on_event("startup")
-def initialize_database() -> None:
+async def initialize_database() -> None:
     init_db()
     ensure_admin_user()
+    await setup_checkpointer()
+
+
+@app.on_event("shutdown")
+async def close_database_checkpointer() -> None:
+    await close_checkpointer()
 
 
 app.include_router(health_router, prefix="/api")

@@ -4,12 +4,11 @@ import json
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-from langgraph.prebuilt import create_react_agent
 
 from app.agents.prompts import DECISION_PROMPT, REACT_SYSTEM_PROMPT
 from app.core.logging import logger
 from app.schemas.agent import AgentState
-from app.services.llms import get_llm
+from app.services.llms import get_ollama_llm
 
 
 def _decision_payload(content: str) -> dict[str, Any]:
@@ -42,16 +41,31 @@ def _rag_sources(messages: list[Any]) -> list[dict[str, Any]]:
     return sources
 
 
+def _conversation_context(messages: list[Any]) -> str:
+    """Render bounded graph state for the router without losing follow-ups."""
+    context: list[str] = []
+    for message in messages[:-1]:
+        content = str(getattr(message, "content", "")).strip()
+        if not content:
+            continue
+        if isinstance(message, SystemMessage):
+            context.append(f"Memory: {content}")
+        elif isinstance(message, HumanMessage):
+            context.append(f"User: {content}")
+        elif isinstance(message, AIMessage):
+            context.append(f"Assistant: {content}")
+    return "\n".join(context) if context else "No prior conversation context."
+
+
 def decision_node(state: AgentState) -> dict[str, Any]:
     """Decide whether the request should go to the MCP ReAct agent."""
-    llm = get_llm()
     messages = state.get("messages", [])
     query = messages[-1].content if messages else ""
-    if llm is None:
-        return {"route": "direct", "answer": "The agent LLM is not configured.", "tools_used": []}
-
-    prompt = DECISION_PROMPT.replace("{query}", query)
-    response = llm.invoke([SystemMessage(content=prompt)])
+    prompt = (
+        DECISION_PROMPT.replace("{conversation_context}", _conversation_context(messages))
+        .replace("{query}", str(query))
+    )
+    response = get_ollama_llm().invoke([SystemMessage(content=prompt)])
     decision = _decision_payload(response.content)
     logger.info("Tool decision: use_tools=%s", decision["use_tools"])
     return {
@@ -64,21 +78,28 @@ def decision_node(state: AgentState) -> dict[str, Any]:
 
 async def react_node(state: AgentState, tools: list[Any], react_agent: Any | None = None) -> dict[str, Any]:
     """Run the second-stage LangGraph ReAct agent with all MCP tools."""
-    llm = get_llm()
-    if not tools or llm is None:
+    if not tools:
         return {
             "messages": state.get("messages", []) + [AIMessage(content="No MCP tools are currently available. Start the MCP servers and try again.")],
             "answer": "No MCP tools are currently available. Start the MCP servers and try again.",
             "tools_used": [],
         }
 
-    agent = react_agent or create_react_agent(llm, tools, prompt=REACT_SYSTEM_PROMPT)
-    result = await agent.ainvoke({"messages": state.get("messages", [])})
-    messages = result.get("messages", [])
-    answer = next(
-        (message.content for message in reversed(messages) if isinstance(message, AIMessage) and message.content),
-        "",
+    if react_agent is None:
+        return {
+            "messages": state.get("messages", []) + [AIMessage(content="The Ollama tool agent is unavailable.")],
+            "answer": "The Ollama tool agent is unavailable.",
+            "tools_used": [],
+        }
+
+    result = await react_agent.ainvoke(
+        {
+            "messages": state["messages"]
+        }
     )
+    messages = result.get("messages", []) if isinstance(result, dict) else result
+
+    answer = messages[-1].content if messages else "The agent did not return a response."
     tools_used = [
         {"name": call["name"], "args": call.get("args", {}), "status": "success"}
         for message in messages

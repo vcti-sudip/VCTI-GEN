@@ -55,6 +55,11 @@ def init_db() -> None:
                     status TEXT NOT NULL DEFAULT 'success',
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
+                CREATE TABLE IF NOT EXISTS conversation_summaries (
+                    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+                    summary TEXT NOT NULL DEFAULT '',
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
                 """
             )
             cursor.execute(
@@ -95,6 +100,17 @@ def init_db() -> None:
             cursor.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS content_type TEXT")
             cursor.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_size BIGINT")
             cursor.execute("ALTER TABLE conversations ADD COLUMN IF NOT EXISTS summary TEXT NOT NULL DEFAULT ''")
+            # Move the legacy summary column into its dedicated, durable table.
+            # Existing rows are retained; the new table becomes the sole memory
+            # source used by conversation_repository.
+            cursor.execute(
+                """
+                INSERT INTO conversation_summaries (conversation_id, summary, updated_at)
+                SELECT id, COALESCE(summary, ''), updated_at
+                FROM conversations
+                ON CONFLICT (conversation_id) DO NOTHING
+                """
+            )
             cursor.execute("CREATE INDEX IF NOT EXISTS conversations_user_updated_idx ON conversations (user_id, updated_at DESC)")
             cursor.execute("CREATE INDEX IF NOT EXISTS messages_conversation_created_idx ON messages (conversation_id, created_at)")
             conn.commit()

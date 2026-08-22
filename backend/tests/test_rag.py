@@ -1,4 +1,4 @@
-from app.rag.vectorstore import add_documents, list_documents
+from backend.app.rag.vectorstore import add_documents, list_documents
 
 
 def test_vectorstore_helpers():

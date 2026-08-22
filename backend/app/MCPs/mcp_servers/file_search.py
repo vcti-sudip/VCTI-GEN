@@ -53,6 +53,5 @@ def register_file_search_tool(mcp: FastMCP) -> None:
 if __name__ == "__main__":
     server = FastMCP("filesystem")
     register_file_search_tool(server)
-    # The API reaches this service over Docker's bridge network, so FastMCP
     # must listen on every container interface rather than only 127.0.0.1.
     server.run(transport="streamable-http", host="0.0.0.0", port=8001)

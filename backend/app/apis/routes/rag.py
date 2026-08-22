@@ -4,7 +4,8 @@ from app.apis.dependencies import get_current_user, require_admin, require_uploa
 from app.rag.indexer import delete_document, index_document, list_documents as list_document_metadata, safe_document_path
 from app.schemas.responses import DocumentDeleteResponse, DocumentResponse
 
-from app.rag.vectorstore import add_documents, list_documents as list_vector_documents, similarity_search
+from app.rag.vectorstore import add_documents
+from app.rag.retrieve import similarity_search
 from app.schemas.requests import RAGIngestRequest, RAGQueryRequest
 from app.schemas.responses import RAGIngestResponse, RAGQueryResponse
 
