@@ -33,9 +33,7 @@ async def build_graph(tools: list[Any], react_agent: Any | None = None) -> State
     workflow.add_edge(START, "decision")
     workflow.add_conditional_edges("decision", route_after_decision, {"react": "react", "end": END})
     workflow.add_edge("react", END)
-    # Checkpoints capture the agent/workflow state after each graph step. The
-    # caller supplies a conversation id as thread_id, which isolates recovery
-    # state for one conversation from every other chat.
+    # caller supplies a conversation id as thread_id, which isolates recovery of the agent's state from other conversations.
     return workflow.compile(checkpointer=await get_checkpointer())
 
 
@@ -51,9 +49,6 @@ async def arun_agent(
         model=llm.bind_tools(tools),
         tools=tools,
     )
-    # PostgreSQL is the source of truth for LLM memory. It supplies one
-    # summary and two complete exchanges; checkpoint state is intentionally
-    # not replayed into the model so old chats never become an unbounded prompt.
     active_history = chat_history or []
     history = [
         HumanMessage(content=item["content"]) if item["role"] == "user"
