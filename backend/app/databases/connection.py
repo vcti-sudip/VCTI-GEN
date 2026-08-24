@@ -96,6 +96,20 @@ def init_db() -> None:
                 );
                 """
             )
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS document_images (
+                    id TEXT PRIMARY KEY,
+                    document_id TEXT NOT NULL REFERENCES documents(document_id) ON DELETE CASCADE,
+                    page_number INTEGER NOT NULL,
+                    image_path TEXT NOT NULL,
+                    ocr_text TEXT NOT NULL DEFAULT '',
+                    width INTEGER,
+                    height INTEGER,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
             cursor.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS uploaded_by TEXT REFERENCES users(id) ON DELETE SET NULL")
             cursor.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS content_type TEXT")
             cursor.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_size BIGINT")
@@ -113,4 +127,5 @@ def init_db() -> None:
             )
             cursor.execute("CREATE INDEX IF NOT EXISTS conversations_user_updated_idx ON conversations (user_id, updated_at DESC)")
             cursor.execute("CREATE INDEX IF NOT EXISTS messages_conversation_created_idx ON messages (conversation_id, created_at)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS document_images_document_page_idx ON document_images (document_id, page_number)")
             conn.commit()

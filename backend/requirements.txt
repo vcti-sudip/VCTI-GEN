@@ -34,6 +34,9 @@ sentence-transformers
 
 pypdf
 python-docx
+PyMuPDF
+paddleocr
+paddlepaddle
 python-dotenv
 pydantic
 pydantic-settings

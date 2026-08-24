@@ -1,7 +1,12 @@
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 
 from app.apis.dependencies import get_current_user, require_admin, require_upload_permission
+from app.databases.repositories import get_document_image
 from app.rag.indexer import delete_document, index_document, list_documents as list_document_metadata, safe_document_path
+from app.rag.ocr import image_root
 from app.schemas.responses import DocumentDeleteResponse, DocumentResponse
 
 from app.rag.vectorstore import add_documents
@@ -30,6 +35,29 @@ async def upload_document(file: UploadFile = File(...), _: dict = Depends(requir
         return DocumentResponse(**index_document(filename))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/rag/documents/open/{filename:path}")
+def open_document(filename: str, _: dict = Depends(get_current_user)) -> FileResponse:
+    try:
+        path = safe_document_path(filename)
+        if not path.is_file():
+            raise FileNotFoundError(filename)
+        return FileResponse(path, filename=path.name)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail="Document not found") from exc
+
+
+@router.get("/rag/images/{image_id}")
+def open_document_image(image_id: str, _: dict = Depends(get_current_user)) -> FileResponse:
+    image = get_document_image(image_id)
+    if not image:
+        raise HTTPException(status_code=404, detail="Image not found")
+    root = image_root().resolve()
+    path = (root / image["image_path"]).resolve()
+    if root not in path.parents or not path.is_file():
+        raise HTTPException(status_code=404, detail="Image file not found")
+    return FileResponse(path)
 
 
 @router.delete("/rag/documents/{filename:path}", response_model=DocumentDeleteResponse)

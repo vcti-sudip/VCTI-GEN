@@ -12,11 +12,22 @@ from app.core.logging import logger
 SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".md", ".markdown", ".txt", ".html", ".htm"}
 
 
-def _metadata(document_id: str, source: str, page: int = 1) -> dict:
-    return {"document_id": document_id, "source": source, "page": page, "element_type": "text"}
+def _metadata(document_id: str, source: str, page: int = 1, images: list[dict] | None = None) -> dict:
+    return {
+        "document_id": document_id,
+        "source": source,
+        "page": page,
+        "element_type": "text",
+        "images": images or [],
+    }
 
 
-def load_documents(path: str | Path, document_id: str | None = None, source: str | None = None) -> list[Document]:
+def load_documents(
+    path: str | Path,
+    document_id: str | None = None,
+    source: str | None = None,
+    page_images: dict[int, list[dict]] | None = None,
+) -> list[Document]:
     """Load one supported file or every supported file below a directory."""
     path = Path(path)
     if path.is_dir():
@@ -36,7 +47,10 @@ def load_documents(path: str | Path, document_id: str | None = None, source: str
     if extension == ".pdf":
         loaded = PyPDFLoader(str(path)).load()
         documents = [
-            Document(page_content=item.page_content, metadata=_metadata(document_id, source, index + 1))
+            Document(
+                page_content=item.page_content,
+                metadata=_metadata(document_id, source, index + 1, (page_images or {}).get(index + 1)),
+            )
             for index, item in enumerate(loaded)
         ]
     elif extension == ".docx":

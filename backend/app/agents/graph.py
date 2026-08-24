@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Literal
 
-from app.services.llms import get_ollama_llm
+from app.services.llms import get_openrouter_llm
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import create_react_agent
@@ -20,7 +20,7 @@ def route_after_decision(state: AgentState) -> Literal["react", "end"]:
 
 async def build_react_agent():
     tools = await load_all_tools()
-    llm = get_ollama_llm()
+    llm = get_openrouter_llm()
     return create_react_agent(model=llm.bind_tools(tools), tools=tools)
 
 async def build_graph(tools: list[Any], react_agent: Any | None = None) -> StateGraph[AgentState]:
@@ -44,7 +44,7 @@ async def arun_agent(
 ) -> dict[str, Any]:
     thread_id = thread_id or "thread-001"
     tools = await load_all_tools()
-    llm = get_ollama_llm()
+    llm = get_openrouter_llm()
     react_agent = create_react_agent(
         model=llm.bind_tools(tools),
         tools=tools,

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import mimetypes
+import shutil
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
@@ -10,10 +12,12 @@ from app.databases.repositories import (
     delete_document_metadata,
     get_document_by_filename,
     list_document_metadata,
+    replace_document_images,
     upsert_document_metadata,
 )
 from app.rag.chunker import chunk_documents
 from app.rag.loader import SUPPORTED_EXTENSIONS, load_documents
+from app.rag.ocr import extract_pdf_images, image_root
 from app.rag.vectorstore import build_vectorstore, delete_document_vectors
 
 
@@ -56,20 +60,37 @@ def index_document(filename: str, force: bool = False) -> dict:
         return {**existing, "changed": False, "chunks": 0}
 
     document_id = existing["document_id"] if existing else document_id_for(filename)
-    upsert_document_metadata(document_id, filename, digest, "indexing")
+    metadata = {
+        "content_type": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+        "file_size": path.stat().st_size,
+    }
+    upsert_document_metadata(document_id, filename, digest, "indexing", **metadata)
     try:
         if existing:
             delete_document_vectors(document_id)
-        documents = load_documents(path, document_id=document_id, source=filename)
+            shutil.rmtree(image_root() / document_id, ignore_errors=True)
+        images = extract_pdf_images(path, document_id) if path.suffix.lower() == ".pdf" else []
+        replace_document_images(document_id, images)
+        images_by_page: dict[int, list[dict]] = {}
+        for image in images:
+            images_by_page.setdefault(image["page_number"], []).append(
+                {key: image[key] for key in ("id", "page_number", "ocr_text", "width", "height")}
+            )
+        documents = load_documents(path, document_id=document_id, source=filename, page_images=images_by_page)
         chunks = chunk_documents(documents)
         ids = [str(uuid5(NAMESPACE_URL, f"{document_id}:{index}")) for index, _ in enumerate(chunks)]
         if chunks:
             build_vectorstore().add_documents(chunks, ids=ids)
-        upsert_document_metadata(document_id, filename, digest, "indexed")
+        upsert_document_metadata(document_id, filename, digest, "indexed", **metadata)
         logger.info("Indexed document filename=%s chunks=%s", filename, len(chunks))
-        return {"document_id": document_id, "filename": filename, "file_hash": digest, "status": "indexed", "changed": True, "chunks": len(chunks)}
+        return {
+            "document_id": document_id, "filename": filename, "file_hash": digest,
+            "status": "indexed", "changed": True, "chunks": len(chunks),
+            "file_size": metadata["file_size"], "content_type": metadata["content_type"],
+            "image_count": len(images),
+        }
     except Exception:
-        upsert_document_metadata(document_id, filename, digest, "failed")
+        upsert_document_metadata(document_id, filename, digest, "failed", **metadata)
         logger.exception("Document indexing failed filename=%s", filename)
         raise
 
@@ -81,6 +102,7 @@ def delete_document(filename: str) -> dict:
     if existing:
         delete_document_vectors(existing["document_id"])
         delete_document_metadata(existing["document_id"])
+        shutil.rmtree(image_root() / existing["document_id"], ignore_errors=True)
     if path.exists():
         path.unlink()
     return {"filename": filename, "deleted": existed}

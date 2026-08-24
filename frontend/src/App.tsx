@@ -2,16 +2,24 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import rehypeRaw from "rehype-raw";
+import rehypeSanitize from "rehype-sanitize";
 import {
   Bot,
+  ChevronLeft,
+  ChevronRight,
   Check,
   Clipboard,
+  Copy,
+  Eye,
   FileText,
   FolderOpen,
+  Image as ImageIcon,
   LogOut,
   Menu,
   Moon,
   Plus,
+  Paperclip,
   RefreshCw,
   Search,
   Send,
@@ -40,17 +48,22 @@ type Msg = {
   id: string;
   role: "user" | "assistant";
   content: string;
-  metadata?: { tools_used?: Tool[]; sources?: Source[] };
+  metadata?: { tools_used?: Tool[]; sources?: Source[]; generation_ms?: number };
   pending?: boolean;
+  created_at?: string;
 };
 type Chat = { id: string; title: string; updated_at: string };
 type Doc = {
   document_id: string;
   filename: string;
   status: string;
+  file_size?: number;
+  content_type?: string;
+  created_at?: string;
   updated_at?: string;
 };
-type Source = { source: string; page?: number | string; score?: number; chunk: string };
+type ImageRef = { id: string; page_number?: number; ocr_text?: string; width?: number; height?: number };
+type Source = { source: string; page?: number | string; score?: number; chunk: string; images?: ImageRef[] };
 const headers = (token: string, json = true) => ({
   ...(json ? { "Content-Type": "application/json" } : {}),
   Authorization: `Bearer ${token}`,
@@ -72,6 +85,13 @@ const openingChatTitle = (text: string) => {
     .map((word) => word[0].toUpperCase() + word.slice(1))
     .join(" ");
 };
+const bytes = (value?: number) => {
+  if (!value) return "—";
+  const units = ["B", "KB", "MB", "GB"];
+  const power = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
+  return `${(value / 1024 ** power).toFixed(power ? 1 : 0)} ${units[power]}`;
+};
+const dateLabel = (value?: string) => value ? new Date(value).toLocaleDateString() : "—";
 
 export default function App() {
   const [session, setSession] = useState<{
@@ -230,13 +250,20 @@ function Workspace({
     ),
     [online, setOnline] = useState(false),
     [menu, setMenu] = useState(false),
+    [sidebarCollapsed, setSidebarCollapsed] = useState(
+      () => localStorage.getItem("vcti-sidebar-collapsed") === "true",
+    ),
     [recentChatsOpen, setRecentChatsOpen] = useState(() => localStorage.getItem("vcti-recent-chats-open") === "true"),
     [documentsOpen, setDocumentsOpen] = useState(false),
     [contextLoaded, setContextLoaded] = useState(false),
     [dashboard, setDashboard] = useState(false),
+    [profileOpen, setProfileOpen] = useState(false),
+    [draggingFile, setDraggingFile] = useState(false),
+    [imageModal, setImageModal] = useState<{ url: string; label: string } | null>(null),
     [aborter, setAborter] = useState<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null),
     inputRef = useRef<HTMLTextAreaElement>(null),
+    uploadRef = useRef<HTMLInputElement>(null),
     chatsRequest = useRef(0),
     loading = !!aborter;
   const api = (path: string, init: RequestInit = {}) =>
@@ -252,6 +279,9 @@ function Workspace({
     localStorage.setItem("vcti-theme", theme);
   }, [theme]);
   useEffect(() => {
+    localStorage.setItem("vcti-sidebar-collapsed", String(sidebarCollapsed));
+  }, [sidebarCollapsed]);
+  useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, stage]);
   useEffect(() => {
@@ -260,7 +290,7 @@ function Workspace({
   }, []);
   useEffect(() => {
     void refresh();
-    const i = setInterval(() => void health(), 15000);
+    const i = setInterval(() => void health(), 30_000);
     return () => clearInterval(i);
   }, []);
   useEffect(() => {
@@ -268,6 +298,7 @@ function Workspace({
     return () => clearTimeout(i);
   }, [search]);
   async function health() {
+    if (document.visibilityState === "hidden") return;
     try {
       setOnline((await fetch(`${API}/health`)).ok);
     } catch {
@@ -348,6 +379,19 @@ function Workspace({
     if (!r.ok)
       setError(detail(await r.json().catch(() => null), "Upload failed"));
     else await loadDocs();
+  }
+  async function viewDocument(filename: string) {
+    const r = await api(`/rag/documents/open/${encodeURIComponent(filename)}`);
+    if (!r.ok) return setError("Unable to open document");
+    const url = URL.createObjectURL(await r.blob());
+    window.open(url, "_blank", "noopener,noreferrer");
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+  async function previewImage(image: ImageRef, label: string) {
+    const r = await api(`/rag/images/${image.id}`);
+    if (!r.ok) return setError("Unable to load source image");
+    const url = URL.createObjectURL(await r.blob());
+    setImageModal({ url, label });
   }
   async function deleteDoc(name: string) {
     if (!confirm(`Delete ${name}?`)) return;
@@ -435,6 +479,7 @@ function Workspace({
                       metadata: {
                         tools_used: data.tools_used,
                         sources: data.sources,
+                        generation_ms: data.generation_ms,
                       },
                     }
                   : x,
@@ -513,12 +558,19 @@ function Workspace({
         </div>
       </header>
       <div className="workspace">
-        <aside className={`sidebar ${menu ? "open" : ""}`}>
+        <aside className={`sidebar ${menu ? "open" : ""} ${sidebarCollapsed ? "collapsed" : ""}`}>
           <div className="sidebar-head">
             <div>
               <p className="eyebrow">WORKSPACE</p>
               <h2>Knowledge desk</h2>
             </div>
+            <button
+              className="icon-btn sidebar-toggle"
+              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              onClick={() => setSidebarCollapsed((value) => !value)}
+            >
+              {sidebarCollapsed ? <ChevronRight size={17} /> : <ChevronLeft size={17} />}
+            </button>
             <button
               className="icon-btn close-mobile"
               onClick={() => setMenu(false)}
@@ -526,8 +578,8 @@ function Workspace({
               <X size={17} />
             </button>
           </div>
-          <button className="new-chat" onClick={() => void newChat()}>
-            <Plus size={17} /> New chat
+          <button className="new-chat" onClick={() => void newChat()} title="New chat">
+            <Plus size={17} /> <span>New chat</span>
           </button>
           <div className="chat-search">
             <Search size={14} />
@@ -548,7 +600,7 @@ function Workspace({
               <button className="documents-trigger" aria-expanded={recentChatsOpen} onClick={() => { const next = !recentChatsOpen; setRecentChatsOpen(next); localStorage.setItem("vcti-recent-chats-open", String(next)); }}>
                 Recent chats <span>{chats.length}</span><small>{recentChatsOpen ? "−" : "+"}</small>
               </button>
-              <button className="plain-btn" onClick={exportChat} title="Export active chat">
+              <button className="plain-btn section-export" onClick={exportChat} title="Export active chat">
                 <Clipboard size={14} />
               </button>
             </div>
@@ -602,13 +654,12 @@ function Workspace({
               <div className="documents-list">
                 {docs.length ? (
                   docs.map((doc) => (
-                    <div className="document-row" key={doc.document_id}>
+                    <div className="document-row" key={doc.document_id} title={doc.filename}>
                       <FileText size={16} />
                       <span className="document-details">
                         <strong>{doc.filename}</strong>
                         <small>
-                          {doc.filename.split(".").pop()?.toUpperCase()} ·{" "}
-                          {doc.status}
+                          {doc.filename.split(".").pop()?.toUpperCase()} · {bytes(doc.file_size)} · {dateLabel(doc.created_at)}
                         </small>
                       </span>
                       <span className={`doc-status ${doc.status.toLowerCase()}`}>
@@ -618,6 +669,9 @@ function Workspace({
                           <RefreshCw size={12} className="spin" />
                         )}
                       </span>
+                      <button className="view-doc" onClick={() => void viewDocument(doc.filename)} title="Open document">
+                        <Eye size={13} />
+                      </button>
                       {user.role === "admin" && (
                         <button
                           className="delete-doc"
@@ -638,7 +692,8 @@ function Workspace({
             </div>
           </section>
           <div className="sidebar-footer">
-            <div className="profile">
+            <div className="profile-wrap">
+            <button className="profile" onClick={() => setProfileOpen((value) => !value)}>
               <span className="avatar">
                 {user.display_name.slice(0, 2).toUpperCase()}
               </span>
@@ -646,9 +701,15 @@ function Workspace({
                 <strong>{user.display_name}</strong>
                 <small>{user.role}</small>
               </span>
-              <button onClick={logout}>
-                <LogOut size={15} />
-              </button>
+              <ChevronRight className="profile-chevron" size={15} />
+            </button>
+            {profileOpen && (
+              <div className="profile-menu">
+                <button onClick={() => setDashboard(true)}><User size={14} /> Account</button>
+                <button onClick={() => setTheme(theme === "light" ? "dark" : "light")}><Sun size={14} /> {theme === "light" ? "Dark mode" : "Light mode"}</button>
+                <button onClick={logout}><LogOut size={14} /> Logout</button>
+              </div>
+            )}
             </div>
           </div>
         </aside>
@@ -688,20 +749,11 @@ function Workspace({
                   </p>
                 </div>
               )}
-              {messages.map((m) => (
-                <MessageBubble key={m.id} message={m} regenerate={regenerate} />
+              {messages.length > 160 && <p className="history-window">Showing the most recent 160 messages for performance.</p>}
+              {messages.slice(-160).map((m) => (
+                <MessageBubble key={m.id} message={m} regenerate={regenerate} previewImage={previewImage} />
               ))}
-              {loading && (
-                <div className="agent-stage">
-                  <span className="thinking-avatar">
-                    <Sparkles size={15} />
-                  </span>
-                  {stage || "Preparing agent…"}
-                  <i />
-                  <i />
-                  <i />
-                </div>
-              )}
+              {loading && <AgentProgress stage={stage} memoryLoaded={contextLoaded} />}
               {contextLoaded && !loading && <div className="context-loaded"><Check size={13} /> Context Loaded</div>}
               <div ref={end} />
             </div>
@@ -730,12 +782,14 @@ function Workspace({
                 Latest LangGraph
               </button>
             </div>
-            <div className="composer">
+            <div className={`composer ${draggingFile ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDraggingFile(true); }} onDragLeave={() => setDraggingFile(false)} onDrop={(event) => { event.preventDefault(); setDraggingFile(false); const file = event.dataTransfer.files?.[0]; if (file) void upload(file); }}>
+              <input ref={uploadRef} className="visually-hidden" type="file" accept=".pdf,.docx,.md,.markdown,.txt,.html,.htm" onChange={(event) => event.target.files?.[0] && void upload(event.target.files[0])} />
+              {(user.role === "admin" || user.can_upload) && <button className="composer-icon" onClick={() => uploadRef.current?.click()} title="Attach document"><Paperclip size={17} /></button>}
               <textarea
                 ref={inputRef}
                 rows={1}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => { setQuery(e.target.value); e.currentTarget.style.height = "auto"; e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 160)}px`; }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
@@ -775,6 +829,12 @@ function Workspace({
           </button>
         </div>
       )}
+      {imageModal && (
+        <div className="image-modal" onClick={() => { URL.revokeObjectURL(imageModal.url); setImageModal(null); }}>
+          <img src={imageModal.url} alt={imageModal.label} onClick={(event) => event.stopPropagation()} />
+          <button aria-label="Close image preview"><X size={18} /></button>
+        </div>
+      )}
     </div>
   );
 }
@@ -782,9 +842,11 @@ function Workspace({
 function MessageBubble({
   message,
   regenerate,
+  previewImage,
 }: {
   message: Msg;
   regenerate: () => void;
+  previewImage: (image: ImageRef, label: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -795,11 +857,19 @@ function MessageBubble({
       <div className="message-column">
         <div className="message-meta">
           <strong>{message.role === "user" ? "You" : "VCTI Agent"}</strong>
-          <span>{message.pending ? "Generating" : "Response"}</span>
+          <span>{message.pending ? "Generating" : message.metadata?.generation_ms ? `${(message.metadata.generation_ms / 1000).toFixed(1)}s · ${message.metadata.tools_used?.length ?? 0} tools` : "Response"}</span>
         </div>
         <div className="message-content">
           {message.content ? (
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              rehypePlugins={[rehypeRaw, rehypeSanitize]}
+              components={{
+                code: ({ className, children, ...props }) => className
+                  ? <CodeBlock className={className}>{String(children).replace(/\n$/, "")}</CodeBlock>
+                  : <code className={className} {...props}>{children}</code>,
+              }}
+            >
               {message.content}
             </ReactMarkdown>
           ) : (
@@ -827,7 +897,16 @@ function MessageBubble({
               <article className="source-chunk" key={`${source.source}-${index}`}>
                 <strong>{source.source}</strong>
                 <span>{source.page ? `Page ${source.page}` : "Page unavailable"}{typeof source.score === "number" ? ` · ${(source.score * 100).toFixed(1)}% match` : ""}</span>
-                <p>{source.chunk}</p>
+                {source.images?.length ? (
+                  <div className="source-images">
+                    {source.images.map((image) => (
+                      <button key={image.id} onClick={() => previewImage(image, `${source.source} page ${image.page_number ?? source.page ?? ""}`)} title="Open extracted document image">
+                        <ImageIcon size={14} /> Page {image.page_number ?? source.page ?? ""}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <p className="source-chunk-hidden">Retrieved passage available for audit.</p>
               </article>
             ))}
           </details>
@@ -853,6 +932,17 @@ function MessageBubble({
       </div>
     </article>
   );
+}
+
+function CodeBlock({ className, children }: { className?: string; children: string }) {
+  const [copied, setCopied] = useState(false);
+  return <span className="code-block"><button onClick={() => { void navigator.clipboard.writeText(children); setCopied(true); setTimeout(() => setCopied(false), 1200); }}>{copied ? "Copied" : <><Copy size={12} /> Copy</>}</button><pre><code className={className}>{children}</code></pre></span>;
+}
+
+function AgentProgress({ stage, memoryLoaded }: { stage: string; memoryLoaded: boolean }) {
+  const steps = ["Loading Memory", "Routing", "Searching Documents", "Searching Web", "Scraping", "Generating Answer"];
+  const active = stage.includes("Memory") ? 0 : stage.includes("Routing") ? 1 : stage.includes("Knowledge") ? 2 : stage.includes("Web") ? 3 : stage.includes("Scraping") ? 4 : 5;
+  return <div className="agent-progress" aria-live="polite"><span className="thinking-avatar"><Sparkles size={15} /></span><div><strong>{stage || "Preparing agent"}</strong><div className="stage-chips">{steps.map((step, index) => <span className={index < active || (step === "Loading Memory" && memoryLoaded) ? "done" : index === active ? "active" : ""} key={step}>{index < active ? <Check size={11} /> : null}{step}</span>)}</div></div></div>;
 }
 
 function toolLabel(name: string) {

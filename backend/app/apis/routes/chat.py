@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from time import perf_counter
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -50,11 +51,13 @@ async def stream_chat(request: ChatRequest, user: dict = Depends(get_current_use
     conversation_id, history, memory_loaded = _prepare_conversation(request, user)
 
     async def generate():
+        started_at = perf_counter()
         add_message(conversation_id, "user", request.query)
         yield _event("conversation", {"conversation_id": conversation_id})
+        yield _event("stage", {"stage": "Loading Memory"})
         if memory_loaded:
             yield _event("memory", {"loaded": True, "label": "Context Loaded"})
-        yield _event("stage", {"stage": "Routing Request"})
+        yield _event("stage", {"stage": "Routing"})
         query = request.query.lower()
         if any(word in query for word in ("weather", "temperature", "rain", "forecast")):
             yield _event("stage", {"stage": "Calling Weather Tool"})
@@ -66,7 +69,7 @@ async def stream_chat(request: ChatRequest, user: dict = Depends(get_current_use
             yield _event("stage", {"stage": "Searching Web"})
         else:
             yield _event("stage", {"stage": "Selecting Tool"})
-        yield _event("stage", {"stage": "Generating Response"})
+        yield _event("stage", {"stage": "Generating Answer"})
         task = asyncio.create_task(arun_agent(request.query, conversation_id, history))
         try:
             result = await task
@@ -74,10 +77,12 @@ async def stream_chat(request: ChatRequest, user: dict = Depends(get_current_use
             for token in re.findall(r"\S+\s*", answer):
                 yield _event("token", {"token": token})
                 await asyncio.sleep(0)
-            assistant = add_message(conversation_id, "assistant", answer, {"tools_used": result["tools_used"], "sources": result["sources"]})
+            generation_ms = round((perf_counter() - started_at) * 1000)
+            assistant = add_message(conversation_id, "assistant", answer, {"tools_used": result["tools_used"], "sources": result["sources"], "generation_ms": generation_ms})
             add_tool_executions(conversation_id, assistant["id"], result["tools_used"])
             update_conversation_summary(conversation_id, user["id"], request.query, answer)
-            yield _event("complete", {"conversation_id": conversation_id, "tools_used": result["tools_used"], "sources": result["sources"]})
+            yield _event("stage", {"stage": "Complete"})
+            yield _event("complete", {"conversation_id": conversation_id, "tools_used": result["tools_used"], "sources": result["sources"], "generation_ms": generation_ms})
         except asyncio.CancelledError:
             task.cancel()
             raise

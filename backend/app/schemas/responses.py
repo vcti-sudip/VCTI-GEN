@@ -32,6 +32,9 @@ class DocumentResponse(BaseModel):
     status: str
     changed: bool = True
     chunks: int = 0
+    file_size: int | None = None
+    content_type: str | None = None
+    image_count: int = 0
 
 
 class DocumentDeleteResponse(BaseModel):
