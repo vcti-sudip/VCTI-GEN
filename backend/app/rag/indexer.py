@@ -78,15 +78,63 @@ def index_document(filename: str, force: bool = False) -> dict:
             )
         documents = load_documents(path, document_id=document_id, source=filename, page_images=images_by_page)
         chunks = chunk_documents(documents)
-        ids = [str(uuid5(NAMESPACE_URL, f"{document_id}:{index}")) for index, _ in enumerate(chunks)]
+
+        # Enrich every chunk with stable document/page/image metadata so that
+        # retrieval can return source information and related images.
+        for chunk in chunks:
+            metadata = dict(chunk.metadata or {})
+
+            # PyPDFLoader commonly provides `page` as a zero-based index.
+            # Support `page_number` as well in case the loader already adds it.
+            raw_page = metadata.get("page_number")
+            if raw_page is None:
+                raw_page = metadata.get("page")
+
+            try:
+                page_number = int(raw_page) + 1 if metadata.get("page") is not None and metadata.get("page_number") is None else int(raw_page)
+            except (TypeError, ValueError):
+                page_number = None
+
+            page_images = images_by_page.get(page_number or -1, [])
+
+            metadata.update(
+                {
+                    "document_id": document_id,
+                    "filename": filename,
+                    "source": filename,
+                    "page_number": page_number,
+                    "page_label": (
+                        metadata.get("page_label")
+                        or (f"Page {page_number}" if page_number is not None else None)
+                    ),
+                    "images": page_images,
+                }
+            )
+
+            # Remove None values to keep vector-store metadata clean.
+            chunk.metadata = {
+                key: value
+                for key, value in metadata.items()
+                if value is not None
+            }
+
+        ids = [
+            str(uuid5(NAMESPACE_URL, f"{document_id}:{index}"))
+            for index, _ in enumerate(chunks)
+        ]
         if chunks:
             build_vectorstore().add_documents(chunks, ids=ids)
         upsert_document_metadata(document_id, filename, digest, "indexed", **metadata)
         logger.info("Indexed document filename=%s chunks=%s", filename, len(chunks))
         return {
-            "document_id": document_id, "filename": filename, "file_hash": digest,
-            "status": "indexed", "changed": True, "chunks": len(chunks),
-            "file_size": metadata["file_size"], "content_type": metadata["content_type"],
+            "document_id": document_id,
+            "filename": filename,
+            "file_hash": digest,
+            "status": "indexed",
+            "changed": True,
+            "chunks": len(chunks),
+            "file_size": metadata["file_size"],
+            "content_type": metadata["content_type"],
             "image_count": len(images),
         }
     except Exception:

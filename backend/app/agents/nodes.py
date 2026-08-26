@@ -37,23 +37,40 @@ def _decision_payload(content: str, fallback_query: str) -> dict[str, Any]:
 def _rag_sources(messages: list[Any]) -> list[dict[str, Any]]:
     """Extract compact, UI-safe citation details from the RAG MCP tool response."""
     sources: list[dict[str, Any]] = []
+
     for message in messages:
         if not isinstance(message, ToolMessage):
             continue
+
         try:
             payload = json.loads(message.content)
+
             for result in payload.get("results", []):
                 metadata = result.get("metadata", {})
-                sources.append({
-                    "source": metadata.get("source", metadata.get("filename", "Knowledge base")),
-                    "page": metadata.get("page", metadata.get("page_number")),
-                    "score": result.get("score"),
-                    "chunk": result.get("content", "")[:700],
-                    "fallback_used": payload.get("fallback_used"),
-                    "images": metadata.get("images", []),
-                })
+
+                sources.append(
+                    {
+                        "source": metadata.get(
+                            "source",
+                            metadata.get("filename", "Knowledge base"),
+                        ),
+                        "page": metadata.get(
+                            "page",
+                            metadata.get("page_number"),
+                        ),
+                        "score": result.get("score"),
+                        "chunk": result.get("content", "")[:700],
+                        "fallback_used": payload.get("fallback_used"),
+                        "images": result.get(
+                            "images",
+                            metadata.get("images", []),
+                        ),
+                    }
+                )
+
         except (TypeError, ValueError, json.JSONDecodeError):
             continue
+
     return sources
 
 
